@@ -1,0 +1,14 @@
+@import "tailwindcss";
+
+/* Bảng màu thương hiệu CC1 — dùng qua các class bg-cc1, text-cc1, ... */
+@theme {
+  --color-cc1: #0d5f3c;
+  --color-cc1-dark: #0a4a2f;
+  --color-cc1-light: #e8f2ed;
+  --color-surface: #fafaf9;
+  --color-bubble: #f4f4f2;
+}
+
+body {
+  @apply bg-white text-stone-800 antialiased;
+}
