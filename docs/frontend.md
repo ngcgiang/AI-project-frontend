@@ -1,6 +1,6 @@
 # Hướng dẫn tiếp cận source code CC1 Chat Frontend
 
-Tài liệu này giúp bạn (hoặc AI agent khác) hiểu nhanh kiến trúc, luồng dữ liệu và quy ước của project trước khi sửa/mở rộng code. Muốn biết đoạn nào đang mock và cách thay bằng backend thật → xem [frontend-mock.md](frontend-mock.md).
+Tài liệu này giúp bạn (hoặc AI agent khác) hiểu nhanh kiến trúc, luồng dữ liệu và quy ước của project trước khi sửa/mở rộng code. Toàn bộ dữ liệu lấy từ **API Gateway** (cấu hình qua `NEXT_PUBLIC_API_GATEWAY_URL`) — contract endpoint + trạng thái tích hợp xem [frontend-mock.md](frontend-mock.md).
 
 ## 1. Stack & lý do chọn
 
@@ -13,7 +13,9 @@ Tài liệu này giúp bạn (hoặc AI agent khác) hiểu nhanh kiến trúc, 
 | lucide-react | 1.23.0 | Icon |
 | TypeScript | 5.9.3 | Toàn bộ code là `.ts`/`.tsx`, không có file `.js` nguồn |
 
-Không dùng state management library (Redux/Zustand) — toàn bộ state chat sống trong `useState` của `ChatInterface`, vì scope hiện tại (1 conversation, mock data) chưa cần đến global store. Khi nối backend thật và có nhiều nguồn dữ liệu (nhiều cuộc hội thoại, cache), cân nhắc React Query/SWR thay vì tự viết fetch + state tay.
+Không dùng state management library (Redux/Zustand) — toàn bộ state chat sống trong `useState` của `ChatInterface`. Khi app phình to (cache nhiều hội thoại, revalidate, retry), cân nhắc React Query/SWR thay vì tự viết fetch + state tay.
+
+**Kiến trúc gọi API:** browser gọi **thẳng** gateway (không BFF proxy) qua [lib/api-client.ts](lib/api-client.ts), gắn `Authorization: Bearer <accessToken>` lấy từ session Auth.js. Gateway cần bật CORS cho origin frontend.
 
 ## 2. Bản đồ thư mục — đọc theo thứ tự này
 
@@ -30,9 +32,7 @@ app/
 │   ├── documents/page.tsx
 │   └── approvals/page.tsx
 └── api/
-    ├── auth/[...nextauth]/route.ts   # re-export handlers từ auth.ts
-    ├── chat/route.ts                 # MOCK — xem frontend-mock.md §2.1
-    └── jobs/[id]/route.ts            # MOCK — xem frontend-mock.md §2.2
+    └── auth/[...nextauth]/route.ts   # re-export handlers từ auth.ts (route API duy nhất còn lại)
 components/
 ├── chat/          # 5. TIM của app — đọc ChatInterface.tsx trước
 ├── jobs/          # JobStatusBadge — hiển thị trạng thái job đang chạy
@@ -40,26 +40,28 @@ components/
 ├── layout/        # Sidebar, SourcePanel, FunctionPanel, Header — khung 3 cột
 └── ui/            # Toast — component dùng chung, không chứa logic nghiệp vụ
 lib/
-├── api-client.ts     # 6. TẤT CẢ type + hàm gọi mạng đều khai báo ở đây
-├── file-validation.ts # Lớp verify file upload (≤10MB, PDF/XML) — dùng chung client + (sau này) backend
-├── mock-data.ts      # Dữ liệu mẫu (lịch sử chat, file nguồn, tin nhắn mở đầu)
-├── mock-jobs.ts      # Kho job mock dùng chung giữa 2 route /api/chat và /api/jobs
+├── api-client.ts     # 6. TẤT CẢ type + hàm gọi gateway — mỗi hàm có comment GATEWAY: <endpoint>
+├── file-validation.ts # Lớp verify file upload (≤10MB, PDF/XML) — backend dùng lại cùng luật
+├── constants.ts      # Config UI tĩnh (danh sách card Chức năng AI)
 └── hooks/
     ├── useAuth.ts        # Wrap useSession — luôn dùng hook này, không gọi useSession trực tiếp
     └── useJobPolling.ts  # Polling job — luôn dùng hook này khi cần theo dõi 1 job
+types/
+└── next-auth.d.ts    # Augmentation: thêm accessToken gateway vào Session/JWT
 ```
 
-**Quy tắc định vị file nhanh:** UI thuần (không state) → `components/ui`. Có state riêng nhưng dùng lại được ở nhiều trang → `components/<domain>`. Chỉ dùng ở 1 trang → khai báo ngay trong `page.tsx` đó (xem `MOCK_APPROVALS` trong `approvals/page.tsx`).
+**Quy tắc định vị file nhanh:** UI thuần (không state) → `components/ui`. Có state riêng nhưng dùng lại được ở nhiều trang → `components/<domain>`. Type dùng chung → `lib/api-client.ts`.
 
 ## 3. Luồng dữ liệu chat — sơ đồ tổng quan
 
 ```
-ChatInterface (state: messages, files, draft, awaitingConfirm)
+ChatInterface (state: messages, files, history, activeChatId, draft)
+   │  mount: getConversations() + getDocuments() từ gateway (lỗi → toast đỏ, danh sách rỗng)
    │
-   ├─ Sidebar ── SourcePanel        (props xuống, callback lên: toggle/delete/add file)
+   ├─ Sidebar ── SourcePanel        (props xuống, callback lên: toggle/delete/upload file)
    ├─ Header                        (đọc useAuth() độc lập, không nhận props)
    ├─ MessageList                   (render messages; job đang chạy → JobWatcher nội bộ)
-   │     └─ JobWatcher → useJobPolling(jobId) → GET /api/jobs/{id} mỗi 1.5s
+   │     └─ JobWatcher → useJobPolling(jobId) → GET {GATEWAY}/jobs/{id} mỗi 1.5s
    │           └─ khi done/error → callback onJobDone(messageId, job) chạy NGƯỢC lên ChatInterface
    ├─ MessageInput                  (controlled bởi draft/onDraftChange — để FunctionPanel chèn được prompt)
    └─ FunctionPanel                 (bấm card → onSelect(prompt) → setDraft(prompt))
@@ -67,8 +69,10 @@ ChatInterface (state: messages, files, draft, awaitingConfirm)
 
 **Điểm quan trọng khi sửa code ở đây:**
 - `messages` là **nguồn sự thật duy nhất**. Một tin nhắn có `jobId` mà chưa có `jobResult` thì `MessageList` tự động render `JobWatcher` (badge polling) thay vì bubble thường — xem điều kiện đầu hàm `.map()` trong [MessageList.tsx](components/chat/MessageList.tsx).
-- Xác nhận là **tin nhắn**, không phải nút. Cờ `awaitingConfirm` + hàm `isConfirmText()` trong `ChatInterface.tsx` là state machine 2 bước (mock). Khi nối LLM thật, xóa cả hai — server sẽ tự hiểu ngữ cảnh.
+- Xác nhận là **tin nhắn**, không phải nút — và việc hiểu người dùng đã xác nhận hay chưa là của **backend/LLM** (client gửi mọi tin nhắn lên gateway, không đoán ý định).
+- Gửi tin là luồng **non-blocking**: `POST /chat/messages` trả ack + jobId ngay, ô nhập không khóa; kết quả về sau qua polling.
 - Callback luôn đi **props xuống, event lên** (unidirectional): `ChatInterface` giữ state, con chỉ nhận data + gọi callback, không tự ý gọi API. Ngoại lệ: `Header` tự gọi `useAuth()` vì đăng xuất là hành động độc lập với luồng chat.
+- Gateway lỗi/chưa cấu hình: mọi hàm api-client ném lỗi (`GatewayNotConfiguredError` khi thiếu env) — UI bắt và hiển thị toast đỏ/bubble lỗi, app không được crash.
 
 ## 4. Auth — 2 lớp bảo vệ
 
@@ -96,9 +100,10 @@ Cả 2 đều đọc từ `auth()` export trong [auth.ts](auth.ts) — không t�
 |---|---|
 | Đổi luật verify file (giới hạn size, định dạng nhận) | `lib/file-validation.ts` — sửa hằng `MAX_FILE_SIZE_BYTES`/`ACCEPTED_EXTENSIONS`/`ACCEPTED_MIME_TYPES` (1 chỗ, client + backend dùng chung) |
 | Thêm loại file mới (vd `.docx`) | `FileKind` trong `lib/api-client.ts` + `ACCEPTED_EXTENSIONS`/`ACCEPTED_MIME_TYPES` trong `lib/file-validation.ts` + `FileIcon`/`AttachmentIcon` ở `SourcePanel.tsx` và `MessageList.tsx` |
-| Thêm 1 card chức năng AI mới | `AI_FUNCTIONS` trong `lib/mock-data.ts` + map icon trong `FUNCTION_ICONS` (`FunctionPanel.tsx`) |
-| Đổi cách tính trạng thái job mock (thời gian, %) | `PENDING_UNTIL_MS`/`DONE_AFTER_MS` trong `lib/mock-jobs.ts` |
-| Nối API thật cho chat | Sửa `sendMessage()`/`getJob()` trong `lib/api-client.ts`, xóa `app/api/chat`, `app/api/jobs`, `lib/mock-jobs.ts` — xem checklist đầy đủ ở `frontend-mock.md` §8 |
+| Thêm 1 card chức năng AI mới | `AI_FUNCTIONS` trong `lib/constants.ts` + map icon trong `FUNCTION_ICONS` (`FunctionPanel.tsx`) |
+| Thêm/đổi endpoint gateway | Thêm hàm trong `lib/api-client.ts` (kèm comment `GATEWAY:`), cập nhật bảng contract ở `frontend-mock.md` §2 |
+| Đổi URL gateway | Sửa `NEXT_PUBLIC_API_GATEWAY_URL` trong `.env.local` rồi **build lại** (biến NEXT_PUBLIC nhúng lúc build) |
+| Bật đăng nhập gateway thay demo | Điền `NEXT_PUBLIC_API_GATEWAY_URL`; xóa khối `FALLBACK DEV` trong `auth.ts` khi ổn định — xem `frontend-mock.md` §4 |
 | Thêm trang mới cần đăng nhập | Đặt trong `app/(dashboard)/` — tự động được `middleware.ts` + layout guard bảo vệ, không cần tự viết check session |
 | Đổi bảng màu thương hiệu | Chỉ sửa `@theme` trong `app/globals.css` |
 
@@ -112,5 +117,5 @@ npm start        # chạy bản build — một số lỗi Auth.js chỉ lộ �
 
 ## 8. Tài liệu liên quan
 
-- [frontend-mock.md](frontend-mock.md) — danh sách đầy đủ mock + checklist nối backend thật.
+- [frontend-mock.md](frontend-mock.md) — trạng thái tích hợp gateway: contract endpoint, cách bật kết nối, checklist khi gateway lên sóng.
 - [README.md](README.md) — hướng dẫn chạy nhanh, biến môi trường.

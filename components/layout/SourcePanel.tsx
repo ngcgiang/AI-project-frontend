@@ -2,7 +2,12 @@
 
 import { useRef, useState } from "react";
 import { AlertCircle, FileCode2, FileSpreadsheet, FileText, Plus, Trash2 } from "lucide-react";
-import { ACCEPT_ATTR, validateFiles, type RejectedFile } from "@/lib/file-validation";
+import {
+  ACCEPT_ATTR,
+  validateFiles,
+  type AcceptedFile,
+  type RejectedFile,
+} from "@/lib/file-validation";
 import type { FileKind, SourceFile } from "@/lib/api-client";
 
 /** Icon theo loại file: PDF đỏ, bảng tính xanh, XML xám. */
@@ -18,7 +23,8 @@ function FileIcon({ kind }: { kind: FileKind }) {
  * file lỗi hiển thị nền đỏ; nút "⊕ Thêm file" mở hộp thoại chọn file.
  *
  * File chọn được VERIFY (≤10MB, chỉ PDF/XML) qua lib/file-validation trước khi
- * thêm: file hợp lệ gọi onAdd, file bị từ chối liệt kê inline + báo lên onReject.
+ * thêm: file hợp lệ gọi onAdd (kèm File gốc để upload lên gateway),
+ * file bị từ chối liệt kê inline + báo lên onReject.
  */
 export default function SourcePanel({
   files,
@@ -30,7 +36,7 @@ export default function SourcePanel({
   files: SourceFile[];
   onToggle: (id: string) => void;
   onDelete: (id: string) => void;
-  onAdd: (name: string, kind: FileKind) => void;
+  onAdd: (accepted: AcceptedFile[]) => void;
   onReject: (rejected: RejectedFile[]) => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -57,7 +63,7 @@ export default function SourcePanel({
           onChange={(e) => {
             // Verify trước khi thêm: chỉ nhận PDF/XML ≤ 10MB
             const { accepted, rejected: bad } = validateFiles(Array.from(e.target.files ?? []));
-            for (const f of accepted) onAdd(f.name, f.kind);
+            if (accepted.length > 0) onAdd(accepted);
             setRejected(bad);
             if (bad.length > 0) onReject(bad);
             e.target.value = "";

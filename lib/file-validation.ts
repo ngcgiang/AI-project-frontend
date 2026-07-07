@@ -70,8 +70,9 @@ export function validateFile(file: File): FileCheck {
   return { ok: true, kind: ext as Extract<FileKind, "pdf" | "xml"> };
 }
 
-/** File hợp lệ sau khi verify. */
+/** File hợp lệ sau khi verify — kèm File gốc để upload lên gateway. */
 export interface AcceptedFile {
+  file: File;
   name: string;
   kind: Extract<FileKind, "pdf" | "xml">;
 }
@@ -99,7 +100,7 @@ export function validateFiles(files: File[]): {
   for (const file of files) {
     const check = validateFile(file);
     if (check.ok) {
-      accepted.push({ name: file.name, kind: check.kind });
+      accepted.push({ file, name: file.name, kind: check.kind });
     } else {
       rejected.push({ name: file.name, reason: check.reason });
     }

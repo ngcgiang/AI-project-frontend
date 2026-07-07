@@ -7,53 +7,60 @@ import FunctionPanel from "@/components/layout/FunctionPanel";
 import MessageList from "@/components/chat/MessageList";
 import MessageInput from "@/components/chat/MessageInput";
 import Toast from "@/components/ui/Toast";
-import { sendMessage, type FileKind, type Job, type Message } from "@/lib/api-client";
-import type { RejectedFile } from "@/lib/file-validation";
 import {
-  MOCK_CHAT_HISTORY,
-  MOCK_INITIAL_MESSAGES,
-  MOCK_SOURCE_FILES,
-} from "@/lib/mock-data";
+  createConversation,
+  deleteDocument,
+  getConversations,
+  getDocuments,
+  getMessages,
+  sendMessage,
+  uploadDocument,
+  GatewayNotConfiguredError,
+  type Conversation,
+  type Job,
+  type Message,
+  type SourceFile,
+} from "@/lib/api-client";
+import type { AcceptedFile, RejectedFile } from "@/lib/file-validation";
+
+/** Sinh id duy nhất cho tin nhắn tạo phía client. */
+const uid = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
 /** Nội dung + sắc thái của toast góc dưới. */
 type BottomToast = { message: string; tone: "success" | "error" };
 
-/** Sinh id duy nhất cho tin nhắn/file tạo phía client. */
-const uid = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+/** Câu chào mở đầu của bot (UI tĩnh, không phải dữ liệu server). */
+const GREETING: Message = {
+  id: "greeting",
+  role: "bot",
+  content:
+    "Xin chào, tôi là trợ lý AI của CC1. Nếu cần xử lý file, vui lòng đính kèm file tại mục Nguồn tài liệu ngay cột bên trái để tôi hỗ trợ bạn.",
+};
 
-/**
- * Kiểm tra tin nhắn của người dùng có phải câu xác nhận hay không
- * (MOCK — khi có backend thật thì server sẽ tự hiểu ngữ cảnh hội thoại).
- */
-function isConfirmText(text: string): boolean {
-  const normalized = text.trim().toLowerCase();
-  return ["xác nhận", "xac nhan", "đồng ý", "dong y", "ok", "yes", "có"].some(
-    (kw) => normalized === kw || normalized.startsWith(`${kw} `)
-  );
+/** Đổi lỗi từ api-client thành thông báo tiếng Việt thân thiện cho người dùng. */
+function friendlyError(e: unknown): string {
+  if (e instanceof GatewayNotConfiguredError) return e.message;
+  return "Không thể kết nối máy chủ. Vui lòng thử lại sau.";
 }
 
 /**
  * Màn hình chat chính theo Frame 1 (3 cột):
  * trái = lịch sử + nguồn tài liệu, giữa = hội thoại, phải = chức năng AI.
  *
- * Luồng mock 2 bước: người dùng nêu yêu cầu → bot hỏi lại kèm danh sách file
- * → người dùng CHAT "Xác nhận" (không có nút) → gửi /api/chat tạo job nền
- * → JobWatcher polling GET /jobs/{id} → job xong thì thay badge bằng tin kết quả.
+ * Toàn bộ dữ liệu lấy từ API Gateway qua lib/api-client (không còn mock):
+ * gửi tin → gateway trả ack + jobId → JobWatcher polling GET /jobs/{id}
+ * → job xong thì thay badge bằng tin kết quả. Việc hiểu người dùng đã
+ * "xác nhận" hay chưa do backend/LLM quyết định từ nội dung chat.
  * Ô nhập KHÔNG bị khóa trong lúc job chạy (non-blocking).
  */
 export default function ChatInterface() {
-  const [messages, setMessages] = useState<Message[]>(MOCK_INITIAL_MESSAGES);
-  const [files, setFiles] = useState(MOCK_SOURCE_FILES);
-  const [history] = useState(MOCK_CHAT_HISTORY);
+  const [messages, setMessages] = useState<Message[]>([GREETING]);
+  const [files, setFiles] = useState<SourceFile[]>([]);
+  const [history, setHistory] = useState<Conversation[]>([]);
   const [activeChatId, setActiveChatId] = useState<string | undefined>(undefined);
   const [draft, setDraft] = useState("");
   const [topToast, setTopToast] = useState<string | null>(null);
-  const [bottomToast, setBottomToast] = useState<BottomToast | null>({
-    message: "Đã tải 3 tệp tin thành công.",
-    tone: "success",
-  });
-  // Kịch bản mẫu kết thúc ở câu hỏi của bot → đang chờ người dùng chat "Xác nhận"
-  const [awaitingConfirm, setAwaitingConfirm] = useState(true);
+  const [bottomToast, setBottomToast] = useState<BottomToast | null>(null);
 
   // Toast góc dưới tự ẩn sau 5s
   useEffect(() => {
@@ -62,71 +69,65 @@ export default function ChatInterface() {
     return () => clearTimeout(timer);
   }, [bottomToast]);
 
+  // Load lịch sử trò chuyện + danh sách tài liệu từ gateway khi mở trang.
+  // Gateway chưa cấu hình/chưa chạy → giữ danh sách rỗng + toast đỏ (UI vẫn dùng được).
+  useEffect(() => {
+    (async () => {
+      try {
+        const [conversations, documents] = await Promise.all([
+          getConversations(),
+          getDocuments(),
+        ]);
+        setHistory(conversations);
+        setFiles(documents);
+      } catch (e) {
+        setBottomToast({ message: friendlyError(e), tone: "error" });
+      }
+    })();
+  }, []);
+
   /**
-   * Gửi yêu cầu lên mock API và gắn job chạy nền vào luồng chat.
+   * Gửi yêu cầu lên gateway và gắn job chạy nền vào luồng chat.
    *
    * @param text - Nội dung yêu cầu của người dùng.
    * @param refMessageId - id tin nhắn user để kết quả link ngược về.
    */
-  const startJob = useCallback(async (text: string, refMessageId: string) => {
-    try {
-      const { ackText, jobId } = await sendMessage(
-        text,
-        [], // fileIds đã chọn — mock chưa dùng đến phía server
-        refMessageId
-      );
-      setMessages((prev) => [
-        ...prev,
-        { id: uid(), role: "bot", content: ackText },
-        // Tin "giữ chỗ" cho job: MessageList render JobWatcher + badge polling
-        { id: uid(), role: "bot", content: "", jobId },
-      ]);
-    } catch {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: uid(),
-          role: "bot",
-          content: "Đã có lỗi khi gửi yêu cầu. Vui lòng thử lại.",
-        },
-      ]);
-    }
-  }, []);
+  const startJob = useCallback(
+    async (text: string, refMessageId: string) => {
+      try {
+        const selectedIds = files.filter((f) => f.selected).map((f) => f.id);
+        const { ackText, jobId, conversationId } = await sendMessage(
+          text,
+          selectedIds,
+          refMessageId,
+          activeChatId
+        );
+        // Gateway tạo hội thoại mới nếu chưa có — ghi nhớ để các tin sau cùng thread
+        setActiveChatId(conversationId);
+        setMessages((prev) => [
+          ...prev,
+          { id: uid(), role: "bot", content: ackText },
+          // Tin "giữ chỗ" cho job: MessageList render JobWatcher + badge polling
+          { id: uid(), role: "bot", content: "", jobId },
+        ]);
+      } catch (e) {
+        setMessages((prev) => [
+          ...prev,
+          { id: uid(), role: "bot", content: friendlyError(e) },
+        ]);
+      }
+    },
+    [files, activeChatId]
+  );
 
-  /**
-   * Người dùng gửi tin nhắn từ ô nhập — luồng xác nhận 2 bước qua CHAT:
-   * - Đang chờ xác nhận + tin nhắn là "Xác nhận" → gửi API tạo job xử lý.
-   * - Ngược lại → coi là yêu cầu mới: bot hỏi lại kèm danh sách file đã chọn,
-   *   chờ người dùng chat "Xác nhận" mới xử lý tiếp (MOCK — server thật sẽ tự quyết).
-   */
+  /** Người dùng gửi tin nhắn từ ô nhập — chuyển thẳng lên gateway xử lý. */
   const handleSend = useCallback(
     (text: string) => {
       const userMsg: Message = { id: uid(), role: "user", content: text };
       setMessages((prev) => [...prev, userMsg]);
-
-      if (awaitingConfirm && isConfirmText(text)) {
-        setAwaitingConfirm(false);
-        startJob(text, userMsg.id);
-        return;
-      }
-
-      // Yêu cầu mới: bot xác nhận lại với danh sách file đang được tick chọn
-      const selectedNames = files.filter((f) => f.selected).map((f) => f.name);
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: uid(),
-          role: "bot",
-          content:
-            selectedNames.length > 0
-              ? 'Bạn cần xử lý với các tài liệu này? Nhắn "Xác nhận" để tôi tiến hành.'
-              : 'Bạn chưa chọn tài liệu nào ở mục Nguồn tài liệu. Nhắn "Xác nhận" nếu vẫn muốn tôi xử lý yêu cầu này.',
-          bullets: selectedNames.length > 0 ? selectedNames : undefined,
-        },
-      ]);
-      setAwaitingConfirm(true);
+      startJob(text, userMsg.id);
     },
-    [awaitingConfirm, files, startJob]
+    [startJob]
   );
 
   /** Job kết thúc: thay tin giữ chỗ bằng tin kết quả (hoặc báo lỗi). */
@@ -154,39 +155,78 @@ export default function ChatInterface() {
     }
   }, []);
 
-  /** Bắt đầu cuộc trò chuyện mới: reset hội thoại về lời chào của bot. */
-  const handleNewChat = useCallback(() => {
-    setActiveChatId(undefined);
-    setAwaitingConfirm(false);
-    setMessages([
-      {
-        id: uid(),
-        role: "bot",
-        content:
-          "Xin chào, tôi là trợ lý AI của CC1. Nếu cần xử lý file, vui lòng đính kèm file tại mục Nguồn tài liệu ngay cột bên trái để tôi hỗ trợ bạn.",
-      },
-    ]);
+  /** Bắt đầu cuộc trò chuyện mới trên gateway; lỗi thì chỉ reset local. */
+  const handleNewChat = useCallback(async () => {
+    setMessages([{ ...GREETING, id: uid() }]);
+    try {
+      const conversation = await createConversation();
+      setActiveChatId(conversation.id);
+      setHistory((prev) => [conversation, ...prev]);
+    } catch {
+      // Gateway chưa sẵn sàng: vẫn cho chat — sendMessage sẽ tự tạo conversation
+      setActiveChatId(undefined);
+    }
   }, []);
 
-  /** Tick/bỏ tick chọn file nguồn. */
+  /** Mở lại một cuộc trò chuyện cũ: tải tin nhắn của nó từ gateway. */
+  const handleSelectChat = useCallback(async (id: string) => {
+    setActiveChatId(id);
+    try {
+      const loaded = await getMessages(id);
+      setMessages(loaded.length > 0 ? loaded : [GREETING]);
+    } catch (e) {
+      setBottomToast({ message: friendlyError(e), tone: "error" });
+    }
+  }, []);
+
+  /** Tick/bỏ tick chọn file nguồn (chỉ là ngữ cảnh client, không gọi server). */
   const handleToggleFile = useCallback((id: string) => {
     setFiles((prev) =>
       prev.map((f) => (f.id === id ? { ...f, selected: !f.selected } : f))
     );
   }, []);
 
-  /** Xóa file khỏi danh sách nguồn. */
-  const handleDeleteFile = useCallback((id: string) => {
-    setFiles((prev) => prev.filter((f) => f.id !== id));
-  }, []);
+  /** Xóa file trên gateway — cập nhật optimistic, lỗi thì khôi phục lại. */
+  const handleDeleteFile = useCallback(
+    async (id: string) => {
+      const snapshot = files;
+      setFiles((prev) => prev.filter((f) => f.id !== id));
+      try {
+        await deleteDocument(id);
+      } catch (e) {
+        setFiles(snapshot);
+        setBottomToast({ message: friendlyError(e), tone: "error" });
+      }
+    },
+    [files]
+  );
 
   /**
-   * Thêm file mới đã qua verify (mock — chỉ thêm tên vào danh sách) + toast xanh.
-   * Chỉ được gọi cho file hợp lệ; verify nằm ở SourcePanel/lib/file-validation.
+   * Upload các file đã qua verify (≤10MB, PDF/XML) lên gateway.
+   * Thành công → thêm SourceFile server trả về (tick chọn sẵn) + toast xanh;
+   * file nào lỗi → gom lại báo một toast đỏ.
    */
-  const handleAddFile = useCallback((name: string, kind: FileKind) => {
-    setFiles((prev) => [...prev, { id: uid(), name, kind, selected: true }]);
-    setBottomToast({ message: "Đã tải tệp tin thành công.", tone: "success" });
+  const handleAddFiles = useCallback(async (accepted: AcceptedFile[]) => {
+    const failed: string[] = [];
+    for (const item of accepted) {
+      try {
+        const saved = await uploadDocument(item.file);
+        setFiles((prev) => [...prev, { ...saved, selected: true }]);
+      } catch {
+        failed.push(item.name);
+      }
+    }
+    if (failed.length === 0) {
+      setBottomToast({
+        message: `Đã tải ${accepted.length} tệp tin thành công.`,
+        tone: "success",
+      });
+    } else {
+      setBottomToast({
+        message: `Không tải được ${failed.length}/${accepted.length} tệp: ${failed.join(", ")}.`,
+        tone: "error",
+      });
+    }
   }, []);
 
   /** File bị verify từ chối (sai định dạng / quá 10MB) → toast đỏ tóm tắt. */
@@ -202,12 +242,12 @@ export default function ChatInterface() {
       <Sidebar
         history={history}
         activeChatId={activeChatId}
-        onSelectChat={setActiveChatId}
+        onSelectChat={handleSelectChat}
         onNewChat={handleNewChat}
         files={files}
         onToggleFile={handleToggleFile}
         onDeleteFile={handleDeleteFile}
-        onAddFile={handleAddFile}
+        onAddFile={handleAddFiles}
         onRejectFiles={handleRejectFiles}
       />
 

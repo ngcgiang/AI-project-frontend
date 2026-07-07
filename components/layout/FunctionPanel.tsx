@@ -1,7 +1,7 @@
 "use client";
 
 import { LayoutGrid, ReceiptText, ScanText } from "lucide-react";
-import { AI_FUNCTIONS } from "@/lib/mock-data";
+import { AI_FUNCTIONS } from "@/lib/constants";
 
 /** Icon cho từng card chức năng AI. */
 const FUNCTION_ICONS: Record<string, typeof ReceiptText> = {
