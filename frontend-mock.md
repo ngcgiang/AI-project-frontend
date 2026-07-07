@@ -47,12 +47,15 @@ Tài liệu này liệt kê **tất cả các đoạn mock** đang chạy trong 
 
 ## 4. Nguồn tài liệu (file)
 
-- **Files:** [components/layout/SourcePanel.tsx](components/layout/SourcePanel.tsx), `handleAddFile/handleDeleteFile/handleToggleFile` trong [components/chat/ChatInterface.tsx](components/chat/ChatInterface.tsx), dữ liệu `MOCK_SOURCE_FILES` trong [lib/mock-data.ts](lib/mock-data.ts).
+- **Files:** [components/layout/SourcePanel.tsx](components/layout/SourcePanel.tsx), [lib/file-validation.ts](lib/file-validation.ts), `handleAddFile/handleRejectFiles/handleDeleteFile/handleToggleFile` trong [components/chat/ChatInterface.tsx](components/chat/ChatInterface.tsx), dữ liệu `MOCK_SOURCE_FILES` trong [lib/mock-data.ts](lib/mock-data.ts).
 - **Đang mock:**
   - Danh sách file khởi tạo là dữ liệu tĩnh (HoaDon_01→04, DSHoaDon.xlsx; HoaDon_04 gắn cờ `error: true` để demo trạng thái lỗi nền đỏ).
   - "⊕ Thêm file" chỉ đọc **tên file** từ hộp thoại rồi thêm vào state — **không upload byte nào**.
   - Xóa/tick chọn chỉ đổi state cục bộ; `fileIds` được truyền vào `sendMessage()` nhưng mock server bỏ qua.
-- **Khi làm thật:** upload qua `POST {BACKEND}/documents` (multipart), hiển thị tiến độ; xóa gọi `DELETE /documents/{id}`; danh sách load từ `GET /documents`; cờ `error` lấy từ trạng thái xử lý phía server; `fileIds` tick chọn gửi kèm tin nhắn để backend biết ngữ cảnh.
+- **Verify file (THẬT, client-side):** file chọn được kiểm qua [lib/file-validation.ts](lib/file-validation.ts) trước khi thêm — **≤ 10MB** và **chỉ PDF/XML** (`validateFile`/`validateFiles`). File hợp lệ vào danh sách + toast xanh; file bị từ chối liệt kê inline dưới nút "Thêm file" + toast đỏ. Input có `accept={ACCEPT_ATTR}` để lọc mềm ở hộp thoại OS.
+- **Khi làm thật:**
+  - Upload qua `POST {BACKEND}/documents` (multipart), hiển thị tiến độ; xóa gọi `DELETE /documents/{id}`; danh sách load từ `GET /documents`; cờ `error` lấy từ trạng thái xử lý phía server; `fileIds` tick chọn gửi kèm tin nhắn để backend biết ngữ cảnh.
+  - **BẮT BUỘC verify lại phía backend cùng luật** (≤10MB, PDF/XML) — không tin client. Nên import lại các hằng + `validateFile` từ `lib/file-validation.ts` vào API route/backend để dùng chung một nguồn luật; đổi giới hạn chỉ sửa hằng trong file đó.
 
 ## 5. Thông báo (toast, chuông)
 
@@ -80,5 +83,6 @@ Tài liệu này liệt kê **tất cả các đoạn mock** đang chạy trong 
 5. [ ] Xóa `isConfirmText()` + `awaitingConfirm` trong `ChatInterface` (server quyết định luồng xác nhận).
 6. [ ] Thay `lib/mock-data.ts` bằng fetch: conversations, messages, documents.
 7. [ ] Upload file thật trong `SourcePanel`/`handleAddFile` (multipart + tiến độ).
-8. [ ] Nối notifications cho chuông + toast upload.
-9. [ ] Kiểm tra lại `AUTH_SECRET` sinh ngẫu nhiên khi deploy (`npx auth secret`).
+8. [ ] Verify file phía backend dùng lại `lib/file-validation.ts` (≤10MB, PDF/XML) — không tin client.
+9. [ ] Nối notifications cho chuông + toast upload.
+10. [ ] Kiểm tra lại `AUTH_SECRET` sinh ngẫu nhiên khi deploy (`npx auth secret`).

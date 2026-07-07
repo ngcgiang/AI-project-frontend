@@ -8,11 +8,15 @@ import MessageList from "@/components/chat/MessageList";
 import MessageInput from "@/components/chat/MessageInput";
 import Toast from "@/components/ui/Toast";
 import { sendMessage, type FileKind, type Job, type Message } from "@/lib/api-client";
+import type { RejectedFile } from "@/lib/file-validation";
 import {
   MOCK_CHAT_HISTORY,
   MOCK_INITIAL_MESSAGES,
   MOCK_SOURCE_FILES,
 } from "@/lib/mock-data";
+
+/** Nội dung + sắc thái của toast góc dưới. */
+type BottomToast = { message: string; tone: "success" | "error" };
 
 /** Sinh id duy nhất cho tin nhắn/file tạo phía client. */
 const uid = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -44,9 +48,10 @@ export default function ChatInterface() {
   const [activeChatId, setActiveChatId] = useState<string | undefined>(undefined);
   const [draft, setDraft] = useState("");
   const [topToast, setTopToast] = useState<string | null>(null);
-  const [bottomToast, setBottomToast] = useState<string | null>(
-    "Đã tải 3 tệp tin thành công."
-  );
+  const [bottomToast, setBottomToast] = useState<BottomToast | null>({
+    message: "Đã tải 3 tệp tin thành công.",
+    tone: "success",
+  });
   // Kịch bản mẫu kết thúc ở câu hỏi của bot → đang chờ người dùng chat "Xác nhận"
   const [awaitingConfirm, setAwaitingConfirm] = useState(true);
 
@@ -175,10 +180,21 @@ export default function ChatInterface() {
     setFiles((prev) => prev.filter((f) => f.id !== id));
   }, []);
 
-  /** Thêm file mới (mock — chỉ thêm tên vào danh sách) + toast báo thành công. */
+  /**
+   * Thêm file mới đã qua verify (mock — chỉ thêm tên vào danh sách) + toast xanh.
+   * Chỉ được gọi cho file hợp lệ; verify nằm ở SourcePanel/lib/file-validation.
+   */
   const handleAddFile = useCallback((name: string, kind: FileKind) => {
     setFiles((prev) => [...prev, { id: uid(), name, kind, selected: true }]);
-    setBottomToast("Đã tải tệp tin thành công.");
+    setBottomToast({ message: "Đã tải tệp tin thành công.", tone: "success" });
+  }, []);
+
+  /** File bị verify từ chối (sai định dạng / quá 10MB) → toast đỏ tóm tắt. */
+  const handleRejectFiles = useCallback((rejected: RejectedFile[]) => {
+    setBottomToast({
+      message: `Đã bỏ qua ${rejected.length} tệp không hợp lệ (chỉ nhận PDF/XML ≤ 10MB).`,
+      tone: "error",
+    });
   }, []);
 
   return (
@@ -192,6 +208,7 @@ export default function ChatInterface() {
         onToggleFile={handleToggleFile}
         onDeleteFile={handleDeleteFile}
         onAddFile={handleAddFile}
+        onRejectFiles={handleRejectFiles}
       />
 
       <main className="relative flex min-w-0 flex-1 flex-col bg-white">
@@ -205,7 +222,9 @@ export default function ChatInterface() {
 
       <FunctionPanel onSelect={setDraft} />
 
-      {bottomToast && <Toast variant="bottom" message={bottomToast} />}
+      {bottomToast && (
+        <Toast variant="bottom" tone={bottomToast.tone} message={bottomToast.message} />
+      )}
     </div>
   );
 }

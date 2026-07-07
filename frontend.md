@@ -40,9 +40,10 @@ components/
 ├── layout/        # Sidebar, SourcePanel, FunctionPanel, Header — khung 3 cột
 └── ui/            # Toast — component dùng chung, không chứa logic nghiệp vụ
 lib/
-├── api-client.ts   # 6. TẤT CẢ type + hàm gọi mạng đều khai báo ở đây
-├── mock-data.ts    # Dữ liệu mẫu (lịch sử chat, file nguồn, tin nhắn mở đầu)
-├── mock-jobs.ts    # Kho job mock dùng chung giữa 2 route /api/chat và /api/jobs
+├── api-client.ts     # 6. TẤT CẢ type + hàm gọi mạng đều khai báo ở đây
+├── file-validation.ts # Lớp verify file upload (≤10MB, PDF/XML) — dùng chung client + (sau này) backend
+├── mock-data.ts      # Dữ liệu mẫu (lịch sử chat, file nguồn, tin nhắn mở đầu)
+├── mock-jobs.ts      # Kho job mock dùng chung giữa 2 route /api/chat và /api/jobs
 └── hooks/
     ├── useAuth.ts        # Wrap useSession — luôn dùng hook này, không gọi useSession trực tiếp
     └── useJobPolling.ts  # Polling job — luôn dùng hook này khi cần theo dõi 1 job
@@ -93,7 +94,8 @@ Cả 2 đều đọc từ `auth()` export trong [auth.ts](auth.ts) — không t�
 
 | Muốn làm gì | Sửa ở đâu |
 |---|---|
-| Thêm loại file mới (vd `.docx`) | `FileKind` trong `lib/api-client.ts` + `kindFromName()` trong `SourcePanel.tsx` + `FileIcon`/`AttachmentIcon` ở `SourcePanel.tsx` và `MessageList.tsx` |
+| Đổi luật verify file (giới hạn size, định dạng nhận) | `lib/file-validation.ts` — sửa hằng `MAX_FILE_SIZE_BYTES`/`ACCEPTED_EXTENSIONS`/`ACCEPTED_MIME_TYPES` (1 chỗ, client + backend dùng chung) |
+| Thêm loại file mới (vd `.docx`) | `FileKind` trong `lib/api-client.ts` + `ACCEPTED_EXTENSIONS`/`ACCEPTED_MIME_TYPES` trong `lib/file-validation.ts` + `FileIcon`/`AttachmentIcon` ở `SourcePanel.tsx` và `MessageList.tsx` |
 | Thêm 1 card chức năng AI mới | `AI_FUNCTIONS` trong `lib/mock-data.ts` + map icon trong `FUNCTION_ICONS` (`FunctionPanel.tsx`) |
 | Đổi cách tính trạng thái job mock (thời gian, %) | `PENDING_UNTIL_MS`/`DONE_AFTER_MS` trong `lib/mock-jobs.ts` |
 | Nối API thật cho chat | Sửa `sendMessage()`/`getJob()` trong `lib/api-client.ts`, xóa `app/api/chat`, `app/api/jobs`, `lib/mock-jobs.ts` — xem checklist đầy đủ ở `frontend-mock.md` §8 |

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { MessageSquare, SquarePen } from "lucide-react";
 import SourcePanel from "@/components/layout/SourcePanel";
+import type { RejectedFile } from "@/lib/file-validation";
 import type { FileKind, SourceFile } from "@/lib/api-client";
 
 /**
@@ -18,6 +19,7 @@ export default function Sidebar({
   onToggleFile,
   onDeleteFile,
   onAddFile,
+  onRejectFiles,
 }: {
   history: { id: string; title: string }[];
   activeChatId?: string;
@@ -27,6 +29,7 @@ export default function Sidebar({
   onToggleFile: (id: string) => void;
   onDeleteFile: (id: string) => void;
   onAddFile: (name: string, kind: FileKind) => void;
+  onRejectFiles: (rejected: RejectedFile[]) => void;
 }) {
   // Ẩn ảnh logo nếu người dùng chưa copy file vào public/logo.png
   const [logoOk, setLogoOk] = useState(true);
@@ -86,6 +89,7 @@ export default function Sidebar({
         onToggle={onToggleFile}
         onDelete={onDeleteFile}
         onAdd={onAddFile}
+        onReject={onRejectFiles}
       />
     </aside>
   );

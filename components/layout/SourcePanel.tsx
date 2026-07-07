@@ -1,7 +1,8 @@
 "use client";
 
-import { useRef } from "react";
-import { FileCode2, FileSpreadsheet, FileText, Plus, Trash2 } from "lucide-react";
+import { useRef, useState } from "react";
+import { AlertCircle, FileCode2, FileSpreadsheet, FileText, Plus, Trash2 } from "lucide-react";
+import { ACCEPT_ATTR, validateFiles, type RejectedFile } from "@/lib/file-validation";
 import type { FileKind, SourceFile } from "@/lib/api-client";
 
 /** Icon theo loại file: PDF đỏ, bảng tính xanh, XML xám. */
@@ -11,31 +12,30 @@ function FileIcon({ kind }: { kind: FileKind }) {
   return <FileCode2 className="h-4 w-4 shrink-0 text-stone-500" />;
 }
 
-/** Suy ra loại file từ đuôi tên file khi người dùng thêm file mới. */
-function kindFromName(name: string): FileKind {
-  const ext = name.split(".").pop()?.toLowerCase();
-  if (ext === "xlsx" || ext === "xls" || ext === "csv") return "xlsx";
-  if (ext === "xml") return "xml";
-  return "pdf";
-}
-
 /**
  * Panel "NGUỒN TÀI LIỆU" ở đáy sidebar trái (Frame 1):
  * danh sách file kèm nút xóa, icon loại file, checkbox chọn đưa vào ngữ cảnh;
- * file lỗi hiển thị nền đỏ; nút "⊕ Thêm file" mở hộp thoại chọn file (mock).
+ * file lỗi hiển thị nền đỏ; nút "⊕ Thêm file" mở hộp thoại chọn file.
+ *
+ * File chọn được VERIFY (≤10MB, chỉ PDF/XML) qua lib/file-validation trước khi
+ * thêm: file hợp lệ gọi onAdd, file bị từ chối liệt kê inline + báo lên onReject.
  */
 export default function SourcePanel({
   files,
   onToggle,
   onDelete,
   onAdd,
+  onReject,
 }: {
   files: SourceFile[];
   onToggle: (id: string) => void;
   onDelete: (id: string) => void;
   onAdd: (name: string, kind: FileKind) => void;
+  onReject: (rejected: RejectedFile[]) => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
+  // Danh sách file bị từ chối ở lần chọn gần nhất — hiển thị inline, reset mỗi lần chọn mới
+  const [rejected, setRejected] = useState<RejectedFile[]>([]);
 
   return (
     <div className="border-t border-stone-200 px-3 pb-3 pt-3">
@@ -52,16 +52,32 @@ export default function SourcePanel({
           ref={inputRef}
           type="file"
           multiple
+          accept={ACCEPT_ATTR}
           className="hidden"
           onChange={(e) => {
-            // MOCK: chỉ lấy tên file đưa vào danh sách, chưa upload thật
-            for (const f of Array.from(e.target.files ?? [])) {
-              onAdd(f.name, kindFromName(f.name));
-            }
+            // Verify trước khi thêm: chỉ nhận PDF/XML ≤ 10MB
+            const { accepted, rejected: bad } = validateFiles(Array.from(e.target.files ?? []));
+            for (const f of accepted) onAdd(f.name, f.kind);
+            setRejected(bad);
+            if (bad.length > 0) onReject(bad);
             e.target.value = "";
           }}
         />
       </div>
+
+      {/* Danh sách file bị từ chối ở lần chọn gần nhất */}
+      {rejected.length > 0 && (
+        <ul className="mb-2 space-y-1 rounded-lg bg-red-50 px-2.5 py-2 text-xs text-red-700">
+          {rejected.map((r) => (
+            <li key={r.name} className="flex items-start gap-1.5">
+              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>
+                <span className="font-medium">{r.name}</span> — {r.reason}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
 
       <ul className="max-h-64 space-y-2 overflow-y-auto">
         {files.map((file) => (
